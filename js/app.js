@@ -1,9 +1,8 @@
 import * as api from './api.js';
 import * as store from './store.js';
+import * as live from './live.js';
+import { $, view, esc, logo, timeOf, pct, toast, sheet, closeSheet, bars, winProb, skeleton, errorCard, empty, leagueSeg } from './ui.js';
 
-const $ = s => document.querySelector(s);
-const view = $('#view');
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = store.get();
 
 const ui = {
@@ -17,48 +16,6 @@ const ui = {
   pickerLeague: 'nba',
   token: 0,
 };
-
-// ---------- helpers ----------
-const logo = (t, cls = '') => t.logo
-  ? `<img src="${esc(t.logo)}" alt="" loading="lazy" class="${cls}">`
-  : `<span class="logo-ph">${esc((t.abbr || '?').slice(0, 3))}</span>`;
-const timeOf = iso => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const pct = x => (x * 100).toFixed(0) + '%';
-const sameDay = (a, b) => a.toDateString() === b.toDateString();
-
-function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), 2200);
-}
-function sheet(html) {
-  const s = $('#sheet'); s.innerHTML = `<div class="sheet-in">${html}</div>`; s.hidden = false;
-}
-const closeSheet = () => { $('#sheet').hidden = true; };
-
-function bars(vals, labels, color = 'var(--acc)') {
-  const W = 320, H = 130, pad = 18, max = Math.max(...vals, 1);
-  const bw = (W - pad * 2) / vals.length;
-  const rects = vals.map((v, i) => {
-    const h = Math.round((H - 40) * v / max);
-    return `<rect x="${pad + i * bw + 4}" y="${H - 20 - h}" width="${bw - 8}" height="${Math.max(h, 2)}" rx="4" fill="${color}" opacity="${i === vals.length - 1 ? 1 : .6}"/>`
-      + `<text x="${pad + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(labels[i])}</text>`
-      + (v ? `<text x="${pad + i * bw + bw / 2}" y="${H - 24 - h}" text-anchor="middle">${v}</text>` : '');
-  }).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Bar chart">${rects}</svg>`;
-}
-function winProb(wp, home, away) {
-  if (!wp?.length) return '';
-  const W = 320, H = 70, n = wp.length;
-  const pts = wp.map((v, i) => `${(i / (n - 1 || 1) * W).toFixed(1)},${(H - v * H).toFixed(1)}`).join(' ');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H + 14}" role="img" aria-label="Win probability">
-    <line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="var(--line)" stroke-dasharray="3 3"/>
-    <polyline points="${pts}" fill="none" stroke="var(--acc2)" stroke-width="2"/>
-    <text x="2" y="${H + 11}">${esc(home)} win probability ↑ / ${esc(away)} ↓</text></svg>`;
-}
-const skeleton = n => Array.from({ length: n }, () => '<div class="sk"></div>').join('');
-const errorCard = (msg, act = 'refresh') => `<div class="card err"><b>Couldn't load data.</b><div class="sub">${esc(msg)}</div><button class="btn sm" data-action="${act}">Try again</button></div>`;
-const empty = (t, s) => `<div class="empty"><b>${esc(t)}</b>${esc(s || '')}</div>`;
-const leagueSeg = (cur, action) => `<div class="seg">${Object.entries(api.LEAGUES).map(([k, v]) => `<button class="${k === cur ? 'on' : ''}" data-action="${action}" data-v="${k}">${v.label}</button>`).join('')}</div>`;
 
 // ---------- Scores ----------
 function pickBar(g) {
@@ -84,8 +41,10 @@ function gameCard(g) {
   return `<div class="card game">
     <button class="game-main" data-action="toggle-game" data-id="${g.id}">
       <div class="gh"><span>${live ? esc(g.detail) : esc(g.venue)}</span>${pill}</div>
+      ${live && g.sit?.text ? `<div class="sitline">${g.sit.red ? '<b class="rz">RED ZONE</b> ' : ''}&#127944; ${esc(g.sit.text)}</div>` : ''}
       ${row(g.away, g.home)}${row(g.home, g.away)}
     </button>
+    ${g.state !== 'pre' ? `<div style="padding:0 14px 10px"><button class="btn ghost sm" data-action="open-tracker" data-league="${g.league}" data-id="${g.id}">&#9673; ${api.isFootball(g.league) ? 'First-down tracker' : api.isBasketball(g.league) ? 'Court tracker' : g.league === 'mlb' ? 'Pitch tracker + Fan ABS' : 'Live tracker'}</button></div>` : ''}
     ${pickBar(g) ? `<div style="padding:0 14px 14px">${pickBar(g)}</div>` : ''}
     ${open ? detailHTML(g) : ''}
   </div>`;
@@ -113,6 +72,8 @@ async function loadScores(silent) {
     if (my !== ui.token) return;
     games.forEach(g => (ui.games[g.id] = g));
     store.gradePicks(games);
+    live.cache(games);
+    live.firstDowns(games).forEach(toast);
     ui.lastGames = games;
     view.innerHTML = head() + (games.length ? games.map(gameCard).join('') : empty('No games', 'Nothing scheduled in this window. Try another day.'));
     stamp();
@@ -178,7 +139,7 @@ async function loadTeams() {
     const last = res.at(-1);
     return `<div class="card">
       <div class="row">${logo(f)}<div class="nm"><b>${esc(f.name)}</b><small>${api.LEAGUES[f.league].label}${failed ? ' · offline' : ` · ${w}-${l} this season`}</small></div>
-      <button class="btn ghost sm" data-action="follow" data-league="${f.league}" data-id="${f.id}" data-name="${esc(f.name)}" data-abbr="${esc(f.abbr)}" data-logo="${esc(f.logo)}">Unfollow</button></div>
+      <button class="btn sm" data-action="team-tracker" data-league="${f.league}" data-id="${f.id}">&#9673; Tracker</button><button class="btn ghost sm" data-action="follow" data-league="${f.league}" data-id="${f.id}" data-name="${esc(f.name)}" data-abbr="${esc(f.abbr)}" data-logo="${esc(f.logo)}">Unfollow</button></div>
       <div class="form" style="margin:8px 0">${last5.map(x => `<i class="${x.r}">${x.r}</i>`).join('') || '<small class="sub">No results yet</small>'}</div>
       ${last ? `<div class="sub" style="margin:0">Last: <b>${last.r}</b> ${last.me.score}–${last.op.score} ${last.me === last.e.home ? 'vs' : '@'} ${esc(last.op.abbr)}</div>` : ''}
       ${next ? `<div class="sub" style="margin:4px 0 0">Next: ${next.state === 'in' ? '<b style="color:var(--live)">LIVE</b> ' : ''}${next.home.id === f.id ? 'vs' : '@'} ${esc((next.home.id === f.id ? next.away : next.home).abbr)} · ${new Date(next.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} ${esc(timeOf(next.date))}</div>` : ''}
@@ -274,7 +235,7 @@ async function loadInsights() {
   const all = slates.flat();
   const live = all.filter(g => g.state === 'in');
   const ps = store.pickStats(), ts = store.trainStats();
-  const close = live.filter(g => g.home.score != null && Math.abs(g.home.score - g.away.score) <= (g.league === 'mlb' ? 1 : g.league === 'nfl' ? 8 : 6));
+  const close = live.filter(g => g.home.score != null && Math.abs(g.home.score - g.away.score) <= (['mlb', 'nhl'].includes(g.league) ? 1 : api.isFootball(g.league) ? 8 : 6));
   view.innerHTML = `
     <div class="tiles">
       <div class="tile"><small>Games today</small><b>${all.length}</b><em>${live.length} live now</em></div>
@@ -285,6 +246,7 @@ async function loadInsights() {
     ${close.length ? `<div class="card"><h3>Watch now</h3>${close.map(g => `<div class="wi" style="margin-bottom:6px"><span>${esc(g.away.abbr)} ${g.away.score} – ${g.home.score} ${esc(g.home.abbr)}</span><small>${esc(api.LEAGUES[g.league].label)} · ${esc(g.detail)}</small></div>`).join('')}</div>` : ''}
     <div class="card"><h3>Form guide · your teams</h3>${follows.length ? follows.map(({ f, last5, w, l }) => `<div class="row">${logo(f)}<div class="nm"><b>${esc(f.name)}</b><small>${w}-${l}</small></div><div class="form">${last5.map(x => `<i class="${x.r}">${x.r}</i>`).join('')}</div></div>`).join('') : '<div class="sub">Follow teams to see their form here.</div>'}</div>
     <div class="card"><h3>Pick accuracy by league</h3>${Object.keys(ps.byLeague).length ? Object.entries(ps.byLeague).map(([k, v]) => `<div class="wi" style="margin-bottom:6px"><span>${api.LEAGUES[k].label}</span><b>${pct(v.w / v.n)} <small>(${v.w}/${v.n})</small></b></div>`).join('') : '<div class="sub">Graded picks will appear here.</div>'}</div>
+    <div class="card"><h3>Fan ABS challenges</h3>${(() => { const a = store.absTotals(); return a.n ? `<div class="wi"><span>Overturned</span><b>${a.w}/${a.n} <small>(${pct(a.pct)})</small></b></div>` : '<div class="sub">Challenge a ball or strike in Live → Fan ABS.</div>'; })()}</div>
     <div class="card"><h3>Training load · last 8 weeks</h3>${bars(ts.weeks.map(w => w.load), ts.weeks.map(w => w.label), 'var(--acc2)')}</div>
     <div class="card"><h3>Your data</h3><div class="sub">Everything is stored on this device. Back it up or move it.</div><div class="rowbtn"><button class="btn sm" data-action="export">Export</button><button class="btn ghost sm" data-action="import">Import</button></div></div>`;
   stamp();
@@ -298,7 +260,7 @@ function go(tab) {
   ui.tab = tab; clearTimeout(autoH);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   window.scrollTo(0, 0);
-  ({ scores: () => loadScores(), standings: loadStandings, teams: loadTeams, train: loadTrain, picks: loadPicks, insights: loadInsights })[tab]();
+  ({ scores: () => loadScores(), standings: loadStandings, teams: loadTeams, live: () => live.render(), train: loadTrain, picks: loadPicks, insights: loadInsights })[tab]();
 }
 const reloadCurrent = () => go(ui.tab);
 
@@ -352,6 +314,7 @@ document.addEventListener('click', async e => {
       a.href = URL.createObjectURL(new Blob([store.exportAll()], { type: 'application/json' }));
       a.download = 'apex-backup-' + store.dayKey(new Date()) + '.json'; a.click(); return;
     }
+    default: return live.handle(d.action, d);
     case 'import': return sheet(`<h2>Import backup</h2><div class="sub">This replaces data on this device.</div><form data-form="import"><input type="file" name="file" accept="application/json" required><div class="rowbtn"><button class="btn" type="submit">Import</button><button class="btn ghost" type="button" data-action="close-sheet">Cancel</button></div></form>`);
   }
 });

@@ -1,6 +1,6 @@
 // Local-first state. Everything persists in localStorage; export/import for backup.
 const KEY = 'apex:v1';
-const blank = () => ({ follows: [], workouts: [], picks: {}, friends: [], me: 'Me', prefs: { league: 'nba' } });
+const blank = () => ({ follows: [], workouts: [], picks: {}, friends: [], me: 'Me', prefs: { league: 'nba' }, abs: {} });
 
 let state = blank();
 try { state = { ...blank(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
@@ -106,4 +106,21 @@ export function importAll(text) {
   const o = JSON.parse(text);
   state = { ...blank(), ...o };
   save();
+}
+
+// ----- Fan ABS challenges (no effect on real games) -----
+export const ABS_START = 2;
+export const absGame = pk => (state.abs[pk] ||= { left: ABS_START, ch: {} });
+export function absChallenge(pk, key, overturned) {
+  const g = absGame(pk);
+  if (g.ch[key]) return null;
+  g.ch[key] = overturned ? 'over' : 'upheld';
+  if (!overturned) g.left = Math.max(0, g.left - 1);   // success keeps the challenge
+  save();
+  return g.ch[key];
+}
+export function absTotals() {
+  let w = 0, n = 0;
+  Object.values(state.abs).forEach(g => Object.values(g.ch).forEach(r => { n++; if (r === 'over') w++; }));
+  return { w, n, pct: n ? w / n : 0 };
 }
