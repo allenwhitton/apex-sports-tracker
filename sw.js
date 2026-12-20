@@ -1,5 +1,5 @@
-const CACHE = 'apex-shell-v1';
-const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/api.js', 'js/store.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'apex-shell-v2';
+const SHELL = ['./', 'index.html', 'styles.css', 'js/app.js', 'js/api.js', 'js/store.js', 'js/ui.js', 'js/live.js', 'js/mlb.js', 'js/trackers.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
